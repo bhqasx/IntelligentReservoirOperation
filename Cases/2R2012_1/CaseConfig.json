@@ -1,0 +1,17 @@
+{
+  "run_in_platform": 0,
+  "start_mode": 1,
+  "resume_generation": 1,
+  "output_case_detail": 0,
+  "iniWL_XLD": 248.26,
+  "iniWL_SMX": 317.73,
+  "exe_directory": "D:/服务器计算结果/2R2012/2R2012_1/1D_RiverNet_OCTC",
+  "Paras_nsga": {
+    "n_divisions": 4,
+    "max_gen": 200,
+    "planNum": 15,
+    "mu": 10,
+    "mutation_rate": 0.2,
+	"comment": "初始水位用了2012调水调沙首日（6/19）日均水位"
+  }
+}
