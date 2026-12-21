@@ -150,15 +150,90 @@ def load_run_in_platform(target_path, filename='CaseConfig.json', verbose=True):
             print(f"警告：读取 CaseConfig.json 时发生未知错误 - {e}，run_in_platform 默认取 0")
         return 0
 
-def export_typical_plans(history_data, generations, target_path):
+def fill_empty_q_from_inflow(plan, inflow_t, inflow_q, step=24):
+    """
+    对 q 序列中相邻两个 q 至少有一个为 0 的区间，用入库流量过程插值补全：
+    区间中原本为 0 的 q 取该时刻的入库流量（非 0 的 q 保持不变），
+    区间内每隔 step 小时插入一个 (t, q)
+
+    Parameters:
+    plan: {'t': [...], 'q': [...]}
+    inflow_t, inflow_q: 入库流量过程的时间和流量序列
+    step: 插入数据对的时间间隔（小时）
+
+    Returns:
+    补全后的 {'t': [...], 'q': [...]}
+    """
+    t_list = plan['t']
+    q_list = plan['q']
+
+    # 按原始 q 值判断区间是否需要补全
+    fill_segments = {i for i in range(len(q_list) - 1) if q_list[i] == 0 or q_list[i + 1] == 0}
+
+    new_t, new_q = [], []
+    for i in range(len(t_list)):
+        new_t.append(t_list[i])
+        # 只替换原本为 0 的 q，非 0 的 q 保持不变
+        new_q.append(float(np.interp(t_list[i], inflow_t, inflow_q)) if q_list[i] == 0 else q_list[i])
+        if i in fill_segments:
+            t_mid = t_list[i] + step
+            while t_mid < t_list[i + 1]:
+                new_t.append(t_mid)
+                new_q.append(float(np.interp(t_mid, inflow_t, inflow_q)))
+                t_mid += step
+
+    return {'t': new_t, 'q': new_q}
+
+def extend_plan_to_end_time(plan, end_time, inflow_t, inflow_q, step=24):
+    """
+    如果 plan 的最后一个点的时间小于 end_time，则每隔 step 小时追加 (t, q)，
+    q 由入库流量过程插值得到，最后一个点的时间等于 end_time
+
+    Parameters:
+    plan: {'t': [...], 'q': [...]}
+    end_time: 需要延伸到的时间（对应 Plan_XLD 的最后一个点时间）
+    inflow_t, inflow_q: 入库流量过程的时间和流量序列
+    step: 追加数据对的时间间隔（小时）
+
+    Returns:
+    延伸后的 {'t': [...], 'q': [...]}
+    """
+    new_t = list(plan['t'])
+    new_q = list(plan['q'])
+
+    t_next = new_t[-1] + step
+    while new_t[-1] < end_time:
+        t_add = min(t_next, end_time)
+        new_t.append(t_add)
+        new_q.append(float(np.interp(t_add, inflow_t, inflow_q)))
+        t_next = t_add + step
+
+    return {'t': new_t, 'q': new_q}
+
+def export_typical_plans(history_data, generations, target_path, fillEmptyQ=False):
     """
     从最后一代中导出典型个体的调度方案
+
+    如果 fillEmptyQ 为 True，则用算例目录下 Sanmenxia.json 的入库流量过程
+    补全 Plan_SMX 中 q 为 0 的区间，并在 Plan_SMX 最后一个点早于对应 Plan_XLD
+    最后一个点时，按 24 小时间隔追加数据点直到两者结束时间一致
 
     Parameters:
     history_data: 历史数据字典
     generations: 代数列表
     target_path: PopHistory.json 的完整路径
+    fillEmptyQ: 是否补全 Plan_SMX 中 q 为 0 的区间
     """
+    inflow_t = inflow_q = None
+    if fillEmptyQ:
+        sanmenxia_path = os.path.join(os.path.dirname(target_path), 'Sanmenxia.json')
+        try:
+            with open(sanmenxia_path, 'r', encoding='utf-8') as f:
+                sanmenxia = json.load(f)
+            inflow_t, inflow_q = sanmenxia['t'], sanmenxia['Inflow']
+        except (OSError, json.JSONDecodeError, KeyError) as e:
+            print(f"警告：无法读取 {sanmenxia_path} 中的入库流量（{e}），跳过 Plan_SMX 的 q 补全")
+
     last_gen_key = str(generations[-1])
     last_gen_data = history_data['generations'][last_gen_key]
     last_gen_obj = np.array(last_gen_data['obj'])
@@ -185,12 +260,18 @@ def export_typical_plans(history_data, generations, target_path):
     id_Max_CCD = int(np.argmax(CCD))
 
     def build_plan_entry(plan_name, individual_id):
+        plan_smx = {
+            't': last_gen_data['P_plans_SMX'][individual_id]['t'],
+            'q': last_gen_data['P_plans_SMX'][individual_id]['q']
+        }
+        if inflow_t is not None:
+            plan_smx = fill_empty_q_from_inflow(plan_smx, inflow_t, inflow_q)
+            plan_smx = extend_plan_to_end_time(
+                plan_smx, last_gen_data['P_plans_XLD'][individual_id]['t'][-1], inflow_t, inflow_q
+            )
         return {
             'PlanName': plan_name,
-            'Plan_SMX': {
-                't': last_gen_data['P_plans_SMX'][individual_id]['t'],
-                'q': last_gen_data['P_plans_SMX'][individual_id]['q']
-            },
+            'Plan_SMX': plan_smx,
             'Plan_XLD': {
                 't': last_gen_data['P_plans_XLD'][individual_id]['t'],
                 'q': last_gen_data['P_plans_XLD'][individual_id]['q']
@@ -215,6 +296,48 @@ def export_typical_plans(history_data, generations, target_path):
     print(f"最后一代目标函数2最小个体序号 id_Min_XLD = {id_Min_XLD}")
     print(f"最后一代目标函数3最小个体序号 id_Min_flood = {id_Min_flood}")
     print(f"最后一代CCD最大个体序号 id_Max_CCD = {id_Max_CCD}")
+
+def plot_typical_plans(target_path):
+    """
+    绘制当前算例目录下 Typical_Plans.json 中的四种典型出库流量过程，
+    上下两个子图分别为 SMX 和 XLD
+
+    Parameters:
+    target_path: PopHistory.json 的完整路径（用于定位算例目录）
+    """
+    while True:
+        answer = input("是否绘制典型方案出库流量过程图？(Y/N，直接回车跳过): ").strip().lower()
+        if answer in ('', 'n'):
+            print("已跳过典型方案出库流量过程图绘制。")
+            return
+        if answer == 'y':
+            break
+        print("请输入 Y 或 N。")
+
+    plans_path = os.path.join(os.path.dirname(os.path.abspath(target_path)), 'Typical_Plans.json')
+    try:
+        with open(plans_path, 'r', encoding='utf-8') as f:
+            typical_plans = json.load(f)['Typical_Plans']
+    except FileNotFoundError:
+        print(f"错误：找不到文件 {plans_path}")
+        return
+    except (json.JSONDecodeError, KeyError) as e:
+        print(f"错误：Typical_Plans.json 格式错误 - {e}")
+        return
+
+    fig, axes = plt.subplots(2, 1, figsize=(12, 9), sharex=True)
+    for ax, plan_key, reservoir_name in zip(axes, ('Plan_SMX', 'Plan_XLD'), ('SMX', 'XLD')):
+        for plan in typical_plans:
+            ax.plot(plan[plan_key]['t'], plan[plan_key]['q'], linewidth=1.8, label=plan['PlanName'])
+        ax.set_ylabel('Outflow (m³/s)')
+        ax.set_title(f'{reservoir_name} Typical Outflow Processes')
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+    axes[-1].set_xlabel('Time (h)')
+
+    plt.tight_layout()
+    _enable_text_editing(fig, list(axes))
+    plt.show(block=True)
 
 def extract_objectives_by_generation(history_data, generations):
     """
@@ -758,9 +881,11 @@ def main():
         return
 
     run_in_platform = load_run_in_platform(target_path)
+    fillEmptyQ = False
 
     if run_in_platform == 1:
-        export_typical_plans(history_data, generations, target_path)
+        fillEmptyQ = True
+        export_typical_plans(history_data, generations, target_path, fillEmptyQ)
         return
 
     # 提取目标函数数据
@@ -788,7 +913,10 @@ def main():
 
     create_3d_layers(obj_by_gen, generations, history_data)
 
-    export_typical_plans(history_data, generations, target_path)
+    export_typical_plans(history_data, generations, target_path, fillEmptyQ) 
+
+    # 绘制典型方案出库流量过程
+    plot_typical_plans(target_path)
 
     # 绘制基因演化过程
     plot_gene_evolution(history_data, generations)
