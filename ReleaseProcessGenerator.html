@@ -12,15 +12,13 @@
     .drawing-area-container {
       display: flex;
       flex-direction: row;
-      width: 60vw;
+      width: 100%;
     }
+    /* Chart.js 按父容器宽度缩放画布，所以每个图表需要独占一个容器 */
     .drawing-area {
-      width: 50%;
-      height: 200px;
-      border: 1px solid black;
-    }
-    #chartArea1, #chartArea2 {
-      width: 50%;
+      flex: 1;
+      min-width: 0;
+      position: relative;
       border: 1px solid black;
     }
     table {
@@ -46,8 +44,8 @@
 </head>
 <body>
   <div class="drawing-area-container">
-    <canvas id="chartArea1" class="drawing-area"></canvas>
-    <canvas id="chartArea2" class="drawing-area"></canvas>
+    <div class="drawing-area"><canvas id="chartArea1"></canvas></div>
+    <div class="drawing-area"><canvas id="chartArea2"></canvas></div>
   </div>
   <div class="container">
     <div>

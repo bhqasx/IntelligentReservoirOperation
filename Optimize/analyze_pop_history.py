@@ -881,7 +881,7 @@ def main():
         return
 
     run_in_platform = load_run_in_platform(target_path)
-    fillEmptyQ = False
+    fillEmptyQ = True
 
     if run_in_platform == 1:
         fillEmptyQ = True
