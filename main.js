@@ -323,6 +323,43 @@ function getInitialWaterLevel(series, configuredValue) {
   return Number.isFinite(configuredValue) ? configuredValue : series[0];
 }
 
+// 按水量平衡逐时段推算坝前水位。单位：t 为 h，流量为 m³/s，库容为亿m³
+function computeWaterLevel(reservoir, iniWL) {
+  const { t, Inflow, Outflow, CapCurve } = reservoir;
+  const { WL, Vol } = CapCurve;
+  if (!(iniWL >= WL[0] && iniWL <= WL[WL.length - 1])) {
+    return null;
+  }
+
+  const n = Math.min(t.length, Inflow.length, Outflow.length);
+  const levels = [iniWL];
+  let vol = interpolate(WL, Vol, iniWL);
+  for (let i = 1; i < n; i++) {
+    if (![Inflow[i - 1], Inflow[i], Outflow[i - 1], Outflow[i]].every(Number.isFinite)) {
+      break;
+    }
+    const netInflow = (Inflow[i - 1] + Inflow[i] - Outflow[i - 1] - Outflow[i]) / 2;
+    vol += netInflow * (t[i] - t[i - 1]) * 3600 / 10 ** 8;
+    // 超出库容曲线范围的时刻无法反查水位，图上留空
+    const inRange = vol >= Vol[0] && vol <= Vol[Vol.length - 1];
+    levels.push(inRange ? interpolate(Vol, WL, vol) : null);
+  }
+  return levels;
+}
+
+function createWaterLevelDataset(reservoir, iniWL, iniWLKey, yAxisID) {
+  const observed = reservoir["WaterLevel"];
+  if (Array.isArray(observed) && observed.length > 0) {
+    return { label: 'Water Level', data: observed, yAxisID };
+  }
+
+  const computed = computeWaterLevel(reservoir, iniWL);
+  if (!computed) {
+    alert(`无法计算坝前水位：请检查 CaseConfig.json 中的 ${iniWLKey} 是否已设置，且在水位库容关系范围内。`);
+  }
+  return { label: '计算坝前水位', data: computed ?? [], yAxisID };
+}
+
 function resetSMXTimeDebugLog() {
   smxTimeDebugLines = [];
 }
@@ -409,11 +446,7 @@ window.onload = async function() {
               data: XLD.Outflow,
               yAxisID: 'yAxis1',
             },
-            {
-              label: 'Water Level',
-              data: XLD["WaterLevel"],
-              yAxisID: 'yAxis2',
-            }
+            createWaterLevelDataset(XLD, iniWL_XLD, 'iniWL_XLD', 'yAxis2')
           ]
         },
         options: {
@@ -484,11 +517,7 @@ window.onload = async function() {
               data: SMX.Outflow,
               yAxisID: 'yAxisSMX1',
             },
-            {
-              label: 'Water Level',
-              data: SMX["WaterLevel"],
-              yAxisID: 'yAxisSMX2',
-            }
+            createWaterLevelDataset(SMX, iniWL_SMX, 'iniWL_SMX', 'yAxisSMX2')
           ]
         },
         options: {
