@@ -1,0 +1,17 @@
+{
+  "run_in_platform": 0,
+  "start_mode": 1,
+  "resume_generation": 1,
+  "output_case_detail": 0,
+  "iniWL_XLD": 250.1,
+  "iniWL_SMX": 316.62,
+  "exe_directory": "D:/服务器计算结果/2R_Topo2024/Rain2013/1D_RiverNet_OCTC",
+  "Paras_nsga": {
+    "n_divisions": 4,
+    "max_gen": 200,
+    "planNum": 15,
+    "mu": 10,
+    "mutation_rate": 0.2,
+	"comment": "初始水位用了2013年（6/9）日均水位"
+  }
+}
