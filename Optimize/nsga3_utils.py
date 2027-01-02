@@ -309,7 +309,7 @@ def generate_offspring(P_plans_SMX, P_plans_XLD, CV, nsga_config):
     if mu in ('', None):
         raise ValueError("CaseConfig.json 缺少 Paras_nsga.mu")
     mu = float(mu)
-    max_t = 2500 + 48     # 以小浪底结束时间为基准设置
+    max_t = max(plan['t'][-1] for plan in P_plans_XLD) + 7 * 24
     max_q_smx = 10974
     max_q_xld = 13311
     # 变异参数
